@@ -1,0 +1,5 @@
+import {useState} from "react";import {useNavigate} from "react-router-dom";import {useAuth} from "../context/AuthContext";
+export default function Auth({mode="login"}){const {login,signup}=useAuth(),nav=useNavigate(),[f,S]=useState({name:"",email:"",password:""}),[err,E]=useState("");
+ async function submit(e){e.preventDefault();try{await (mode==="login"?login(f):signup(f));nav("/");}catch(x){E(x.message);}}
+ return <main className="auth-wrap"><form className="panel auth-card" onSubmit={submit}><span className="eyebrow">WELCOME TO THE GAME</span><h1>{mode==="login"?"Sign in":"Create account"}</h1>{mode==="signup"&&<input placeholder="Full name" required value={f.name} onChange={e=>S({...f,name:e.target.value})}/>}<input type="email" required placeholder="Email" value={f.email} onChange={e=>S({...f,email:e.target.value})}/><input type="password" minLength="8" required placeholder="Password (8+ characters)" value={f.password} onChange={e=>S({...f,password:e.target.value})}/><button className="primary full">{mode==="login"?"Sign in":"Create account"}</button>{err&&<p className="notice">{err}</p>}</form></main>;
+}
