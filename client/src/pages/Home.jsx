@@ -479,7 +479,7 @@ export default function Home() {
 
         <div className="content-grid">
           <div className="stack">
-            <BallFeed balls={balls} />
+            <BallFeed balls={balls} match={match} />
             <ChatBox />
           </div>
 

@@ -23,7 +23,11 @@ import {
   summarizeInnings
 } from "./services/aiService.js";
 
-import { createDelivery } from "./services/matchService.js";
+import {
+  createDelivery,
+  advanceDemoMatch
+} from "./services/matchService.js";
+
 import { getCricketMatches } from "./services/cricketDataService.js";
 
 const r = Router();
@@ -191,14 +195,27 @@ r.post("/auth/login", async (req, res) => {
   }
 });
 
-// MATCH LIST
-r.get("/matches", async (_, res) => {
+// MATCH LIST — REQUEST-DRIVEN DEMO SIMULATOR
+r.get("/matches", async (req, res) => {
   try {
-    return res.json(await Match.find().lean());
+    const ball = await advanceDemoMatch(2500);
+
+    if (ball) {
+      req.app.get("broadcast")?.("demo", {
+        type: "ball",
+        seq: ball.seq,
+        matchId: "demo",
+        ball
+      });
+    }
+
+    const matches = await Match.find().lean();
+
+    return res.json(matches);
   } catch (error) {
     console.error("Match list error:", error.message);
 
-    return res.status(500).json({
+    return res.status(503).json({
       error: "Unable to load matches"
     });
   }
@@ -307,7 +324,6 @@ r.post(
         });
       }
 
-      // Only the next unstarted over can receive predictions.
       const currentOver = Math.floor(m.legalBalls / 6);
 
       if (selectedOver !== currentOver) {
@@ -316,7 +332,6 @@ r.post(
         });
       }
 
-      // Any delivery, including a wide or no-ball, starts the over.
       const overAlreadyStarted = await Ball.exists({
         matchId: req.params.id,
         innings: selectedInnings,
@@ -471,11 +486,7 @@ r.get("/matches/:id/chat", async (req, res) => {
   }
 });
 
-
- // --------------------------------------------------
- // ASK THE MATCH — CONVERSATIONAL API
- // --------------------------------------------------
-
+// ASK THE MATCH — CONVERSATIONAL API
 r.post("/matches/:id/ask", async (req, res) => {
   const question = String(
     req.body?.question || ""
@@ -524,7 +535,6 @@ r.post("/matches/:id/ask", async (req, res) => {
   }
 });
 
-
 // INNINGS SUMMARY
 r.post(
   "/matches/:id/summary",
@@ -545,7 +555,6 @@ r.post(
 );
 
 // ADMIN: RESTART INTO THE SECOND INNINGS
-// Previous innings data and delivery sequence are preserved.
 r.post(
   "/matches/:id/restart-innings",
   requireAuth,
@@ -572,7 +581,6 @@ r.post(
         });
       }
 
-      // Swap the batting and bowling teams for innings two.
       const previousBattingTeam = match.currentBattingTeam;
 
       match.currentBattingTeam = match.currentBowlingTeam;
@@ -584,9 +592,6 @@ r.post(
       match.legalBalls = 0;
       match.status = "live";
 
-      // IMPORTANT:
-      // Do not reset nextSeq.
-      // Do not delete balls, predictions, commentary or chat.
       await match.save();
 
       return res.json({

@@ -37,3 +37,12 @@ pnpm-debug.log*
 # Temporary files
 *.tmp
 *.swp
+.vercel
+
+# Local backup files
+*.backup
+*.save
+
+# Keep safe environment templates
+!client/.env.example
+!server/.env.example

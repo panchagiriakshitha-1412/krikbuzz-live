@@ -179,9 +179,6 @@ function startLocalSimulator() {
 
 async function start() {
   await initializeBackend();
-
-  startLocalSimulator();
-
   const PORT = process.env.PORT || 5002;
 
   server.listen(PORT, () => {

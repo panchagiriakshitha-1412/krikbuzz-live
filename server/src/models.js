@@ -9,7 +9,9 @@ export const Match=model("Match",new Schema({
  _id:String,teamA:{type:String,default:"India"},teamB:{type:String,default:"Australia"},
  status:{type:String,default:"live"},innings:{type:Number,default:1},nextSeq:{type:Number,default:1},
  score:{type:Number,default:0},wickets:{type:Number,default:0},legalBalls:{type:Number,default:0},
- currentBattingTeam:{type:String,default:"India"},currentBowlingTeam:{type:String,default:"Australia"}
+  currentBattingTeam:{type:String,default:"India"},
+currentBowlingTeam:{type:String,default:"Australia"},
+demoLeaseUntil:{type:Date,default:null}
 },{timestamps:true}));
 export const Ball=model("Ball",new Schema({
  matchId:{type:String,index:true,required:true},seq:{type:Number,required:true},innings:Number,

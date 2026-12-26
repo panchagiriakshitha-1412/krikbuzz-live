@@ -52,7 +52,8 @@ export async function ensureDemoMatch() {
         wickets: 0,
         legalBalls: 0,
         currentBattingTeam: "India",
-        currentBowlingTeam: "Australia"
+        currentBowlingTeam: "Australia",
+        demoLeaseUntil: null
       }
     },
     { upsert: true }
@@ -225,7 +226,7 @@ export async function createDelivery(matchId = "demo") {
   // Score predictions after a completed over.
   if (
     savedBall.legal &&
-    (savedBall.ballInOver === 6)
+    savedBall.ballInOver === 6
   ) {
     try {
       await scoreOver(
@@ -278,4 +279,103 @@ export async function createDelivery(matchId = "demo") {
     });
 
   return savedBall;
+}
+
+// --------------------------------------------------
+// REQUEST-DRIVEN DEMO SIMULATOR
+// --------------------------------------------------
+
+export async function advanceDemoMatch(intervalMs = 2500) {
+  const now = new Date();
+
+  // Temporary MongoDB lease to coordinate Vercel instances.
+  const leaseUntil = new Date(
+    now.getTime() + 15000
+  );
+
+  const lock = await Match.findOneAndUpdate(
+    {
+      _id: "demo",
+      status: { $in: ["live", "completed"] },
+      $or: [
+        { demoLeaseUntil: null },
+        { demoLeaseUntil: { $lte: now } },
+        { demoLeaseUntil: { $exists: false } }
+      ]
+    },
+    {
+      $set: {
+        demoLeaseUntil: leaseUntil
+      }
+    },
+    { new: true }
+  );
+
+  // Another request currently owns the simulator.
+  if (!lock) return null;
+
+  try {
+    let match = await Match.findById("demo");
+
+    if (!match) return null;
+
+    // Restart completed innings while preserving history.
+    if (match.status === "completed") {
+      const previousBattingTeam =
+        match.currentBattingTeam;
+
+      match.currentBattingTeam =
+        match.currentBowlingTeam;
+
+      match.currentBowlingTeam =
+        previousBattingTeam;
+
+      match.innings += 1;
+      match.score = 0;
+      match.wickets = 0;
+      match.legalBalls = 0;
+      match.status = "live";
+
+      await match.save();
+    }
+
+    if (match.status !== "live") return null;
+
+    // Find the most recent delivery in this innings.
+    const lastBall = await Ball.findOne({
+      matchId: "demo",
+      innings: match.innings
+    })
+      .sort({ seq: -1 })
+      .lean();
+
+    // Generate a delivery only when the interval has elapsed.
+    if (lastBall) {
+      const lastDeliveryTime =
+        new Date(lastBall.createdAt).getTime();
+
+      if (
+        Number.isFinite(lastDeliveryTime) &&
+        Date.now() - lastDeliveryTime < intervalMs
+      ) {
+        return null;
+      }
+    }
+
+    return await createDelivery("demo");
+
+  } finally {
+    // Release only the lease acquired by this request.
+    await Match.updateOne(
+      {
+        _id: "demo",
+        demoLeaseUntil: leaseUntil
+      },
+      {
+        $set: {
+          demoLeaseUntil: null
+        }
+      }
+    );
+  }
 }
