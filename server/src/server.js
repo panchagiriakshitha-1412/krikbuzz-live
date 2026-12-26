@@ -6,6 +6,7 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import bcrypt from "bcryptjs";
+import { pathToFileURL } from "node:url";
 
 import { connectDB } from "./config/db.js";
 
@@ -27,7 +28,7 @@ import {
 } from "./websocket/socketServer.js";
 
 // --------------------------------------------------
-// APP CONFIGURATION
+// EXPRESS APP
 // --------------------------------------------------
 
 const app = express();
@@ -42,6 +43,74 @@ app.use(
 
 app.use(express.json({ limit: "100kb" }));
 
+// --------------------------------------------------
+// BACKEND INITIALIZATION
+// --------------------------------------------------
+
+let initializationPromise = null;
+
+async function initializeBackend() {
+  if (!process.env.MONGODB_URI || !process.env.JWT_SECRET) {
+    throw new Error("Set MONGODB_URI and JWT_SECRET");
+  }
+
+  if (!initializationPromise) {
+    initializationPromise = (async () => {
+      await connectDB();
+
+      await ensureDemoMatch();
+
+      if (
+        process.env.ADMIN_EMAIL &&
+        process.env.ADMIN_PASSWORD
+      ) {
+        const email = process.env.ADMIN_EMAIL.toLowerCase();
+
+        await User.updateOne(
+          { email },
+          {
+            $set: {
+              role: "admin"
+            },
+            $setOnInsert: {
+              name: "Krikbuzz Admin",
+              email,
+              passwordHash: await bcrypt.hash(
+                process.env.ADMIN_PASSWORD,
+                12
+              )
+            }
+          },
+          { upsert: true }
+        );
+      }
+    })().catch(error => {
+      initializationPromise = null;
+      throw error;
+    });
+  }
+
+  return initializationPromise;
+}
+
+// Ensure database initialization before API requests.
+app.use(async (req, res, next) => {
+  try {
+    await initializeBackend();
+    next();
+  } catch (error) {
+    console.error("Backend initialization failed:", error.message);
+
+    res.status(503).json({
+      error: "Backend temporarily unavailable"
+    });
+  }
+});
+
+// --------------------------------------------------
+// API ROUTES
+// --------------------------------------------------
+
 app.use("/api", routes);
 
 // --------------------------------------------------
@@ -55,53 +124,10 @@ attachWebSocket(server);
 app.set("broadcast", broadcast);
 
 // --------------------------------------------------
-// SERVER STARTUP
+// LOCAL DEMO SIMULATOR
 // --------------------------------------------------
 
-async function start() {
-  if (!process.env.MONGODB_URI || !process.env.JWT_SECRET) {
-    throw new Error("Set MONGODB_URI and JWT_SECRET");
-  }
-
-  // Connect MongoDB.
-  await connectDB();
-
-  // Create demo match only if it does not already exist.
-  await ensureDemoMatch();
-
-  // ------------------------------------------------
-  // ADMIN ACCOUNT SETUP
-  // ------------------------------------------------
-
-  if (
-    process.env.ADMIN_EMAIL &&
-    process.env.ADMIN_PASSWORD
-  ) {
-    const email = process.env.ADMIN_EMAIL.toLowerCase();
-
-    await User.updateOne(
-      { email },
-      {
-        $set: {
-          role: "admin"
-        },
-        $setOnInsert: {
-          name: "Krikbuzz Admin",
-          email,
-          passwordHash: await bcrypt.hash(
-            process.env.ADMIN_PASSWORD,
-            12
-          )
-        }
-      },
-      { upsert: true }
-    );
-  }
-
-  // ------------------------------------------------
-  // AUTOMATIC DEMO SIMULATOR
-  // ------------------------------------------------
-
+function startLocalSimulator() {
   let busy = false;
 
   const simulatorInterval = Math.max(
@@ -115,24 +141,16 @@ async function start() {
     busy = true;
 
     try {
+      await connectDB();
+
       const match = await Match.findById("demo");
 
-      if (!match) {
-        console.error("Simulator: Demo match not found");
+      if (!match || match.status !== "live") {
         return;
       }
 
-      // IMPORTANT:
-      // Never delete historical deliveries.
-      // Never automatically reset a completed match.
-      if (match.status !== "live") {
-        return;
-      }
-
-      // Create and persist one delivery.
       const ball = await createDelivery("demo");
 
-      // Broadcast the saved delivery to connected fans.
       broadcast("demo", {
         type: "ball",
         seq: ball.seq,
@@ -141,46 +159,51 @@ async function start() {
       });
 
     } catch (error) {
-      console.error(
-        "Simulator error:",
-        error.message
-      );
+      console.error("Simulator error:", error.message);
 
     } finally {
       busy = false;
     }
-
   }, simulatorInterval);
 
-  // ------------------------------------------------
-  // START SERVER
-  // ------------------------------------------------
+  console.log(
+    "Local demo simulator interval:",
+    simulatorInterval,
+    "ms"
+  );
+}
+
+// --------------------------------------------------
+// LOCAL DEVELOPMENT STARTUP
+// --------------------------------------------------
+
+async function start() {
+  await initializeBackend();
+
+  startLocalSimulator();
 
   const PORT = process.env.PORT || 5002;
 
   server.listen(PORT, () => {
-    console.log(
-      "Krikbuzz API listening on",
-      PORT
-    );
-
-    console.log(
-      "Demo simulator interval:",
-      simulatorInterval,
-      "ms"
-    );
-
-    console.log(
-      "Completed match history protection: ENABLED"
-    );
+    console.log("Krikbuzz API listening on", PORT);
+    console.log("Completed match history protection: ENABLED");
   });
 }
 
 // --------------------------------------------------
-// START APPLICATION
+// EXPORT FOR VERCEL
 // --------------------------------------------------
 
-start().catch(error => {
-  console.error("Server startup failed:", error);
-  process.exit(1);
-});
+export default server;
+
+// Only start a persistent listener during local development.
+const isDirectExecution =
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href;
+
+if (!process.env.VERCEL && isDirectExecution) {
+  start().catch(error => {
+    console.error("Server startup failed:", error);
+    process.exit(1);
+  });
+}

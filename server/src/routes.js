@@ -471,9 +471,17 @@ r.get("/matches/:id/chat", async (req, res) => {
   }
 });
 
-// ASK THE MATCH
+
+ // --------------------------------------------------
+ // ASK THE MATCH — CONVERSATIONAL API
+ // --------------------------------------------------
+
 r.post("/matches/:id/ask", async (req, res) => {
-  const question = String(req.body?.question || "").trim();
+  const question = String(
+    req.body?.question || ""
+  ).trim();
+
+  const conversationHistory = req.body?.history;
 
   if (!question || question.length > 500) {
     return res.status(400).json({
@@ -481,10 +489,29 @@ r.post("/matches/:id/ask", async (req, res) => {
     });
   }
 
+  if (
+    conversationHistory !== undefined &&
+    !Array.isArray(conversationHistory)
+  ) {
+    return res.status(400).json({
+      error: "Conversation history must be an array"
+    });
+  }
+
+  if (
+    Array.isArray(conversationHistory) &&
+    conversationHistory.length > 8
+  ) {
+    return res.status(400).json({
+      error: "Conversation history is too long"
+    });
+  }
+
   try {
     const answer = await answerMatchQuestion(
       req.params.id,
-      question
+      question,
+      conversationHistory || []
     );
 
     return res.json({ answer });
@@ -496,6 +523,7 @@ r.post("/matches/:id/ask", async (req, res) => {
     });
   }
 });
+
 
 // INNINGS SUMMARY
 r.post(
